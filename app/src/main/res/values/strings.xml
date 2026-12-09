@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DynamicBar</string>
+    <string name="accessibility_summary">Shows the island around your camera cutout</string>
+    <string name="accessibility_description">DynamicBar uses this permission only to draw the island over the status bar around your camera cutout, and to respond when you tap or swipe on it. It does not read the content of your screen or collect any data.</string>
+</resources>
