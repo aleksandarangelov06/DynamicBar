@@ -1,11 +1,13 @@
 package com.alek.dynamicbar.island
 
 import android.annotation.SuppressLint
+import android.app.ActivityOptions
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.graphics.Point
 import android.os.Build
+import android.os.Bundle
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -28,7 +30,9 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.alek.dynamicbar.settings.IslandSettings
 import com.alek.dynamicbar.settings.SettingsStore
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -46,6 +50,11 @@ import kotlin.math.roundToInt
  *    (that's never visible) and forwards its touches to the drawing window.
  */
 class IslandOverlay(private val context: Context) {
+
+    private companion object {
+        /** Long enough for the opening app to settle and the island to finish collapsing. */
+        const val LAUNCH_HIDE_MS = 500L
+    }
 
     private val wm = context.getSystemService(WindowManager::class.java)
     private val owner = OverlayOwner()
@@ -131,6 +140,33 @@ class IslandOverlay(private val context: Context) {
         geometry.value = computeGeometry()
     }
 
+    /**
+     * Launch options for opening Settings from the island: a plain cross-fade.
+     * Android's own launch animations (the default one, and growing out of the island) leave
+     * trails of old frames behind when the launch starts from an overlay like this one, so the
+     * screen looks like a camera pointed at a mirror. A custom fade avoids them.
+     */
+    fun launchOptions(): Bundle =
+        ActivityOptions.makeCustomAnimation(context, android.R.anim.fade_in, android.R.anim.fade_out).toBundle()
+
+    private var launchHideJob: Job? = null
+
+    /**
+     * Hides the island for a moment while an app opens from it, then shows it again already
+     * collapsed. Starting an app keeps this process busy for a few frames; if the island shrinks
+     * on screen during that time it leaves copies of its earlier sizes behind (a mirror-in-a-mirror
+     * look), so it shrinks out of sight instead.
+     */
+    fun hideWhileLaunching() {
+        val draw = drawRoot ?: return
+        draw.visibility = View.INVISIBLE
+        launchHideJob?.cancel()
+        launchHideJob = scope.launch {
+            delay(LAUNCH_HIDE_MS)
+            drawRoot?.visibility = if (suppressed) View.GONE else View.VISIBLE
+        }
+    }
+
     fun hapticTick() {
         if (SettingsStore.current.haptics) {
             touchRoot?.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
@@ -145,10 +181,14 @@ class IslandOverlay(private val context: Context) {
         val g = geometry.value
         val s = SettingsStore.current
 
-        val hide = g.landscape && s.hideInLandscape
+        val hide = (g.landscape && s.hideInLandscape) || !s.islandEnabled
         if (hide != suppressed) {
             suppressed = hide
-            draw.visibility = if (hide) View.GONE else View.VISIBLE
+            draw.visibility = when {
+                hide -> View.GONE
+                launchHideJob?.isActive == true -> View.INVISIBLE
+                else -> View.VISIBLE
+            }
             touchParams.flags = if (hide) touchParams.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
             else touchParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
             if (hide) IslandController.collapse()
@@ -181,13 +221,23 @@ class IslandOverlay(private val context: Context) {
             w = max(w, 56f)
             h = max(h, IslandLayout.compactHeight(g, s).value)
         }
-        return setBounds(touchParams, (w * g.density).roundToInt(), (h * g.density).roundToInt(), g, s)
+        return setBounds(
+            touchParams, (w * g.density).roundToInt(), (h * g.density).roundToInt(), g, s,
+            shiftPx = IslandLayout.shiftPx(c, g, s),
+        )
     }
 
     /** Centers a window on the island's center line. Even widths keep both windows pixel-aligned. */
-    private fun setBounds(p: WindowManager.LayoutParams, width: Int, height: Int, g: IslandGeometry, s: IslandSettings): Boolean {
+    private fun setBounds(
+        p: WindowManager.LayoutParams,
+        width: Int,
+        height: Int,
+        g: IslandGeometry,
+        s: IslandSettings,
+        shiftPx: Int = 0,
+    ): Boolean {
         val w = width + (width and 1)
-        val x = IslandLayout.centerXPx(g, s) - w / 2
+        val x = IslandLayout.centerXPx(g, s) + shiftPx - w / 2
         val y = IslandLayout.topPx(g, s)
         if (p.width == w && p.height == height && p.x == x && p.y == y) return false
         p.width = w

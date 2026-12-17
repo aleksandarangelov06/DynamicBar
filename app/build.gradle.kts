@@ -20,8 +20,8 @@ android {
         applicationId = "com.alek.dynamicbar"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
     signingConfigs {
@@ -36,6 +36,13 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Same key as release, so debug and release builds install over each other
+            // without an uninstall, and the phone keeps its settings.
+            if (keystoreProps.containsKey("storeFile")) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -78,6 +85,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel:2.8.7")
     implementation("androidx.savedstate:savedstate-ktx:1.2.1")
     implementation("androidx.palette:palette-ktx:1.0.0")
+    // Automatic updates check GitHub every few hours in the background.
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
 
     // Shizuku: lets the app grant itself the pop-up permission without a PC.
     implementation("dev.rikka.shizuku:api:13.1.5")

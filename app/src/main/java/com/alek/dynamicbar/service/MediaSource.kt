@@ -112,6 +112,8 @@ class MediaSource(context: Context, private val listener: ComponentName) : Media
                 positionUpdateTime = state?.lastPositionUpdateTime ?: SystemClock.elapsedRealtime(),
                 speed = state?.playbackSpeed?.takeIf { it > 0f } ?: 1f,
                 packageName = c.packageName,
+                sessionActivity = c.sessionActivity,
+                isRemote = c.playbackInfo?.playbackType == MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE,
             )
         )
     }

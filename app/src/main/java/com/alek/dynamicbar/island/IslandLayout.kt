@@ -4,6 +4,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.alek.dynamicbar.settings.IslandSettings
+import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -45,13 +46,50 @@ object IslandLayout {
     // The narrowest each side can get before its content would be cut off.
     private const val MIN_SIDE_CHARGING = 44f // fits "100%"
     private const val MIN_SIDE_MUSIC = 34f // fits the album art and equalizer
+    // Timers and directions keep the usual width and shrink their text to fit instead:
+    // a wider pill runs into the clock and icons in the status bar.
+    private const val MIN_SIDE_LIVE = 34f
+
+    /**
+     * How far the top row of the expanded island and banners sits below the camera's line.
+     * Right on the camera line it sits in the island's rounded corners, which looks too high.
+     */
+    val HEADER_NUDGE = 6.dp
+
+    /** Range of the "Expanded height" setting, in dp. Shorter would cut off the music controls. */
+    val EXPANDED_HEIGHT_RANGE = 0..60
+
+    /** Extra height the user added to the tapped-open island. */
+    fun expandedExtra(s: IslandSettings): Dp =
+        s.expandedHeight.coerceIn(EXPANDED_HEIGHT_RANGE.first, EXPANDED_HEIGHT_RANGE.last).dp
 
     /** The biggest the island ever gets. The drawing window is this size and never changes. */
     fun maxSize(g: IslandGeometry, s: IslandSettings): DpSize =
-        DpSize(expandedWidth(g, s), compactHeight(g, s) + 170.dp)
+        DpSize(
+            // Wide states are centered on the screen rather than the camera, so leave room for that shift.
+            expandedWidth(g, s) + abs(screenShiftPx(g, s) / g.density).dp * 2,
+            compactHeight(g, s) + 170.dp + HEADER_NUDGE + expandedExtra(s),
+        )
 
+    /** Center of the pill: the camera, moved by the Horizontal position setting. */
     fun centerXPx(g: IslandGeometry, s: IslandSettings): Int =
         (g.cutoutCenterXPx + s.offsetX * g.density).roundToInt()
+
+    /** From the pill's center to the screen's center, in pixels. */
+    private fun screenShiftPx(g: IslandGeometry, s: IslandSettings): Int = g.screenWidthPx / 2 - centerXPx(g, s)
+
+    /** Compact pills and the hidden dot sit on the camera. Everything wider centers on the screen. */
+    private fun isWide(c: IslandContent) = when (c) {
+        IslandContent.Hidden,
+        is IslandContent.ChargingCompact,
+        is IslandContent.MusicCompact,
+        is IslandContent.LiveCompact -> false
+        else -> true
+    }
+
+    /** How far this state sits right of the pill's center, in pixels. */
+    fun shiftPx(c: IslandContent, g: IslandGeometry, s: IslandSettings): Int =
+        if (isWide(c)) screenShiftPx(g, s) else 0
 
     fun topPx(g: IslandGeometry, s: IslandSettings): Int {
         val compactPx = compactHeight(g, s).value * g.density
@@ -60,11 +98,8 @@ object IslandLayout {
 
     fun expandedWidth(g: IslandGeometry, s: IslandSettings): Dp {
         val screenDp = g.screenWidthPx / g.density
-        val cx = centerXPx(g, s) / g.density
-        // Keep the island centered on the camera without running off either edge.
-        val roomEachSide = min(cx, screenDp - cx) - EDGE_MARGIN_DP
-        return min(min(screenDp - EDGE_MARGIN_DP * 2, roomEachSide * 2), MAX_EXPANDED_WIDTH_DP)
-            .coerceAtLeast(160f).dp
+        // Centered on the screen, with the same margin on both sides.
+        return min(screenDp - EDGE_MARGIN_DP * 2, MAX_EXPANDED_WIDTH_DP).coerceAtLeast(160f).dp
     }
 
     fun size(c: IslandContent, g: IslandGeometry, s: IslandSettings): DpSize {
@@ -73,9 +108,12 @@ object IslandLayout {
             IslandContent.Hidden -> DpSize(h, h)
             is IslandContent.ChargingCompact -> DpSize(compactWidth(g, s, MIN_SIDE_CHARGING), h)
             is IslandContent.MusicCompact -> DpSize(compactWidth(g, s, MIN_SIDE_MUSIC), h)
-            is IslandContent.NotificationBanner -> DpSize(expandedWidth(g, s), h + 66.dp)
-            is IslandContent.StatusExpanded -> DpSize(expandedWidth(g, s), h + 74.dp)
-            is IslandContent.MusicExpanded -> DpSize(expandedWidth(g, s), h + 170.dp)
+            is IslandContent.LiveCompact -> DpSize(compactWidth(g, s, MIN_SIDE_LIVE), h)
+            is IslandContent.DeviceBanner -> DpSize(expandedWidth(g, s), h + 40.dp + HEADER_NUDGE)
+            is IslandContent.LiveExpanded -> DpSize(expandedWidth(g, s), h + 124.dp + HEADER_NUDGE + expandedExtra(s))
+            is IslandContent.NotificationBanner -> DpSize(expandedWidth(g, s), h + 66.dp + HEADER_NUDGE)
+            is IslandContent.StatusExpanded -> DpSize(expandedWidth(g, s), h + 74.dp + HEADER_NUDGE + expandedExtra(s))
+            is IslandContent.MusicExpanded -> DpSize(expandedWidth(g, s), h + 170.dp + HEADER_NUDGE + expandedExtra(s))
         }
     }
 
@@ -83,7 +121,10 @@ object IslandLayout {
         // Hidden stays fully round so the island always grows out of the round camera hole.
         IslandContent.Hidden -> compactHeight(g, s) / 2
         is IslandContent.ChargingCompact,
-        is IslandContent.MusicCompact -> compactHeight(g, s) / 2 * (s.compactRoundness.coerceIn(0, 100) / 100f)
+        is IslandContent.MusicCompact,
+        is IslandContent.LiveCompact -> compactHeight(g, s) / 2 * (s.compactRoundness.coerceIn(0, 100) / 100f)
+        is IslandContent.DeviceBanner,
+        is IslandContent.LiveExpanded,
         is IslandContent.NotificationBanner,
         is IslandContent.StatusExpanded,
         is IslandContent.MusicExpanded -> s.expandedCorner.coerceIn(0, 60).dp

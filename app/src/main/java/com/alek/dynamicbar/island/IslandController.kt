@@ -14,15 +14,18 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * The island's brain. Event sources (battery, media, notifications) push into it,
+ * The island's brain. Event sources (battery, media, notifications, Bluetooth) push into it,
  * and it decides what the island shows. Everything runs on the main thread.
  *
  * Priority, highest first:
- *  1. Expanded (the user tapped the island)
- *  2. A short-lived event: notification banner or charging
- *  3. Settings preview (while adjusting size and position)
- *  4. Music while it plays
- *  5. Hidden
+ *  1. A ringing alarm or finished timer (opens by itself, with its buttons)
+ *  2. Expanded (the user tapped the island). With several activities running, swiping
+ *     sideways switches between them.
+ *  3. A short-lived event: notification banner, charging, or a Bluetooth device connecting
+ *  4. Settings preview (while adjusting size and position)
+ *  5. Ongoing activities: navigation, timers and stopwatches, then music. The first one fills
+ *     the pill; the rest are reached by expanding it.
+ *  6. Hidden
  *
  * To add a new kind of event later: add an [IslandContent] type, a [Transient] for it,
  * a show function here, and its layout in IslandUi.kt.
@@ -31,15 +34,26 @@ object IslandController {
 
     private sealed interface Transient {
         data object Charging : Transient
-        data class Notification(val info: NotificationInfo) : Transient
+        /** Newest first. */
+        data class Notifications(val stack: List<NotificationInfo>) : Transient
+        data class Device(val device: ConnectedDevice) : Transient
     }
 
     private data class Inputs(
         val battery: BatteryInfo = BatteryInfo(),
         val media: MediaInfo? = null,
         val musicVisible: Boolean = false,
+        /** Live activities by notification key, in the order they started. */
+        val live: Map<String, LiveActivity> = emptyMap(),
         val transient: Transient? = null,
         val expanded: Boolean = false,
+        /** Which ongoing activity to expand ([Ongoing.id]); null means the main one. */
+        val expandedId: String? = null,
+        /**
+         * The activity the user last switched to ([Ongoing.id]). It stays on the pill and opens
+         * first until it ends; null means the usual order.
+         */
+        val selectedId: String? = null,
         val previewPinned: Boolean = false,
     )
 
@@ -48,7 +62,6 @@ object IslandController {
 
     private var transientJob: Job? = null
     private var musicHideJob: Job? = null
-    private var autoCollapseJob: Job? = null
 
     var mediaActions: MediaActions? = null
     var systemActions: SystemActions? = null
@@ -57,14 +70,48 @@ object IslandController {
         combine(inputs, SettingsStore.settings, ::derive)
             .stateIn(scope, SharingStarted.Eagerly, IslandContent.Hidden)
 
+    private val KIND_ORDER = listOf(
+        LiveActivity.Kind.Alarm, LiveActivity.Kind.Navigation, LiveActivity.Kind.Timer, LiveActivity.Kind.Stopwatch,
+    )
+
     private fun derive(i: Inputs, s: IslandSettings): IslandContent {
+        if (!s.islandEnabled) return IslandContent.Hidden
+
         val media = i.media?.takeIf { s.showMusic }
+        val live = i.live.values
+            .filter {
+                when (it.kind) {
+                    LiveActivity.Kind.Navigation -> s.showNavigation
+                    else -> s.showTimers
+                }
+            }
+            .sortedBy { KIND_ORDER.indexOf(it.kind) }
+
+        // A ringing alarm needs its Snooze and Stop buttons right away.
+        live.firstOrNull { it.kind == LiveActivity.Kind.Alarm }?.let { return IslandContent.LiveExpanded(it) }
+
+        val ongoing = buildList<Ongoing> {
+            live.forEach { add(Ongoing.Live(it)) }
+            if (media != null && i.musicVisible) add(Ongoing.Music(media))
+        }
+        // The one the user switched to, if it's still going; otherwise the first in priority order.
+        val main = ongoing.firstOrNull { it.id == i.selectedId } ?: ongoing.firstOrNull()
+
         if (i.expanded) {
-            return if (media != null) IslandContent.MusicExpanded(media)
-            else IslandContent.StatusExpanded(i.battery)
+            val target = ongoing.firstOrNull { it.id == i.expandedId }
+                ?: main
+                ?: media?.let { Ongoing.Music(it) }
+            val switcher = if (ongoing.size > 1 && ongoing.any { it.id == target?.id }) ongoing else emptyList()
+            return when (target) {
+                is Ongoing.Music -> IslandContent.MusicExpanded(target.media, switcher)
+                is Ongoing.Live -> IslandContent.LiveExpanded(target.activity, switcher)
+                null -> IslandContent.StatusExpanded(i.battery)
+            }
         }
         when (val t = i.transient) {
-            is Transient.Notification -> return IslandContent.NotificationBanner(t.info)
+            is Transient.Notifications ->
+                return IslandContent.NotificationBanner(t.stack.first(), t.stack.drop(1))
+            is Transient.Device -> return IslandContent.DeviceBanner(t.device)
             Transient.Charging -> return IslandContent.ChargingCompact(i.battery)
             null -> Unit
         }
@@ -72,8 +119,11 @@ object IslandController {
             return if (media != null) IslandContent.MusicCompact(media)
             else IslandContent.ChargingCompact(i.battery)
         }
-        if (media != null && i.musicVisible) return IslandContent.MusicCompact(media)
-        return IslandContent.Hidden
+        return when (main) {
+            is Ongoing.Music -> IslandContent.MusicCompact(main.media)
+            is Ongoing.Live -> IslandContent.LiveCompact(main.activity)
+            null -> IslandContent.Hidden
+        }
     }
 
     // ---- Battery ----
@@ -88,15 +138,62 @@ object IslandController {
 
     // ---- Notifications ----
 
+    /** Shows a notification. Ones arriving while a banner is up stack behind it instead of replacing it. */
     fun showNotification(info: NotificationInfo) {
         inputs.update { it.copy(expanded = false) }
-        autoCollapseJob?.cancel()
-        showTransient(Transient.Notification(info), SettingsStore.current.notificationSeconds * 1000L)
+        val waiting = (inputs.value.transient as? Transient.Notifications)?.stack.orEmpty()
+        val stack = (listOf(info) + waiting.filter { it.key != info.key }).take(MAX_STACK)
+        showTransient(Transient.Notifications(stack), SettingsStore.current.notificationSeconds * 1000L)
     }
 
     fun onNotificationRemoved(key: String) {
-        val t = inputs.value.transient
-        if (t is Transient.Notification && t.info.key == key) dismissTransient()
+        removeLive(key)
+        val t = inputs.value.transient as? Transient.Notifications ?: return
+        val rest = t.stack.filter { it.key != key }
+        if (rest.size == t.stack.size) return
+        if (rest.isEmpty()) dismissTransient() else inputs.update { it.copy(transient = Transient.Notifications(rest)) }
+    }
+
+    private const val MAX_STACK = 10
+
+    // ---- Live activities ----
+
+    fun updateLive(activity: LiveActivity) = inputs.update { it.copy(live = it.live + (activity.key to activity)) }
+
+    fun removeLive(key: String) {
+        if (key !in inputs.value.live) return
+        inputs.update {
+            it.copy(
+                live = it.live - key,
+                expanded = it.expanded && it.expandedId != key,
+                expandedId = it.expandedId.takeIf { id -> id != key },
+                selectedId = it.selectedId.takeIf { id -> id != key },
+            )
+        }
+    }
+
+    fun runAction(action: LiveAction) {
+        systemActions?.runAction(action.intent)
+        systemActions?.hapticTick()
+    }
+
+    fun openLive(activity: LiveActivity) {
+        systemActions?.openApp(activity.packageName, activity.contentIntent)
+        collapse()
+    }
+
+    // ---- Bluetooth ----
+
+    fun showDevice(device: ConnectedDevice) {
+        if (!SettingsStore.current.showDevices) return
+        showTransient(Transient.Device(device), 4_000)
+    }
+
+    /** Battery often arrives a moment after connecting: update the banner if it's still up. */
+    fun updateDeviceBattery(address: String, battery: Int) {
+        val t = inputs.value.transient as? Transient.Device ?: return
+        if (t.device.address != address) return
+        inputs.update { it.copy(transient = Transient.Device(t.device.copy(battery = battery))) }
     }
 
     private fun showTransient(t: Transient, durationMs: Long) {
@@ -121,7 +218,7 @@ object IslandController {
 
         if (media == null) {
             musicHideJob?.cancel()
-            inputs.update { it.copy(musicVisible = false) }
+            hideMusic()
             return
         }
         val started = media.isPlaying && (prev == null || !prev.isPlaying)
@@ -145,31 +242,26 @@ object IslandController {
         musicHideJob?.cancel()
         musicHideJob = scope.launch {
             delay(ms)
-            inputs.update { it.copy(musicVisible = false) }
+            hideMusic()
         }
+    }
+
+    /** Music leaves the island; if the user had switched to it, the usual order comes back. */
+    private fun hideMusic() = inputs.update {
+        it.copy(musicVisible = false, selectedId = it.selectedId.takeIf { id -> id != "music" })
     }
 
     // ---- Expand / collapse ----
 
-    fun expand() {
+    /** Opens the island. It stays open until the user taps it, swipes it up or touches outside it. */
+    fun expand(id: String? = null) {
         val wasExpanded = inputs.value.expanded
-        inputs.update { it.copy(expanded = true) }
+        inputs.update { it.copy(expanded = true, expandedId = id) }
         if (!wasExpanded) systemActions?.hapticTick()
-        keepAlive()
     }
 
     fun collapse() {
-        autoCollapseJob?.cancel()
-        inputs.update { it.copy(expanded = false) }
-    }
-
-    /** Call on any interaction inside the expanded island to push back the auto-collapse. */
-    fun keepAlive() {
-        autoCollapseJob?.cancel()
-        autoCollapseJob = scope.launch {
-            delay(8_000)
-            collapse()
-        }
+        inputs.update { it.copy(expanded = false, expandedId = null) }
     }
 
     private var previewSwitchOn = false
@@ -200,9 +292,32 @@ object IslandController {
                 dismissTransient()
                 systemActions?.openNotification(c.info)
             }
+            is IslandContent.LiveExpanded -> if (c.activity.kind != LiveActivity.Kind.Alarm) collapse()
             is IslandContent.MusicExpanded, is IslandContent.StatusExpanded -> collapse()
             else -> expand()
         }
+    }
+
+    /** One of the activity icons at the top of the expanded island: shows that activity. */
+    fun showActivity(o: Ongoing) = select(o.id)
+
+    /** Shows [id] now, and keeps it on the pill after the island closes. */
+    private fun select(id: String) {
+        inputs.update { it.copy(selectedId = id) }
+        expand(id)
+    }
+
+    /** A sideways swipe on the expanded island: [step] 1 for the next activity, -1 for the previous. */
+    fun switchActivity(step: Int) {
+        val (currentId, list) = when (val c = content.value) {
+            is IslandContent.MusicExpanded -> "music" to c.switcher
+            is IslandContent.LiveExpanded -> c.activity.key to c.switcher
+            else -> return
+        }
+        if (list.size < 2) return
+        val index = list.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
+        select(list[(index + step).mod(list.size)].id)
+        systemActions?.hapticTick()
     }
 
     fun onLongPress() {
@@ -212,28 +327,42 @@ object IslandController {
     }
 
     fun onSwipeDown() {
-        val c = content.value
-        if (c is IslandContent.Hidden || c is IslandContent.ChargingCompact || c is IslandContent.MusicCompact) {
-            systemActions?.openNotificationShade()
+        when (content.value) {
+            IslandContent.Hidden, is IslandContent.ChargingCompact, is IslandContent.MusicCompact,
+            is IslandContent.LiveCompact, is IslandContent.DeviceBanner -> systemActions?.openNotificationShade()
+            else -> Unit
         }
     }
 
     fun onSwipeUp() {
-        when (content.value) {
-            is IslandContent.NotificationBanner -> dismissTransient()
+        when (val c = content.value) {
+            is IslandContent.NotificationBanner, is IslandContent.DeviceBanner -> dismissTransient()
+            is IslandContent.LiveExpanded -> if (c.activity.kind != LiveActivity.Kind.Alarm) collapse()
             is IslandContent.MusicExpanded, is IslandContent.StatusExpanded -> collapse()
             else -> Unit
         }
     }
 
     fun onOutsideTouch() {
-        if (content.value.isExpanded) collapse()
+        if (inputs.value.expanded) collapse()
     }
 
     // ---- Media controls from the expanded island ----
 
-    fun playPause() { mediaActions?.playPause(); keepAlive() }
-    fun next() { mediaActions?.next(); keepAlive() }
-    fun previous() { mediaActions?.previous(); keepAlive() }
-    fun seekTo(ms: Long) { mediaActions?.seekTo(ms); keepAlive() }
+    fun playPause() { mediaActions?.playPause() }
+    fun next() { mediaActions?.next() }
+    fun previous() { mediaActions?.previous() }
+    fun seekTo(ms: Long) { mediaActions?.seekTo(ms) }
+
+    /** Opens the app that's playing (Spotify, YouTube...) and closes the island. */
+    fun openPlayer(media: MediaInfo) {
+        systemActions?.openApp(media.packageName, media.sessionActivity)
+        collapse()
+    }
+
+    /** Opens Android's output picker for the playing app. */
+    fun switchOutput(media: MediaInfo) {
+        collapse()
+        systemActions?.openOutputSwitcher(media.packageName)
+    }
 }

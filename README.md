@@ -1,59 +1,63 @@
 # DynamicBar
 
-A Dynamic Island-style live activity bar for Android. It sits around your phone's camera cutout and grows out of it to show what's happening, with smooth spring animations.
+I wanted the iPhone's Dynamic Island on my Pixel, so I made one. DynamicBar draws a black pill around the front camera that grows to show what's going on: music, notifications, charging, alarms, directions and headphones connecting. Tap it to open it up, swipe up to close it.
 
-- **Charging:** a battery that fills up when you plug in
-- **Music:** album art and a moving equalizer while something plays. Tap to open controls with play/pause, skip and a seek bar.
-- **Notifications:** drop down from the camera. Tap to open, swipe up to dismiss.
-- **Tap the camera:** opens the island at any time, showing music controls or the time and battery
+It works best on phones with a centered hole-punch camera. If your camera is in a corner or there's no cutout, the island just sits in the middle of the status bar.
 
-It works on most phones with a centered hole-punch or notch. Phones with a corner camera or no cutout get a centered island instead.
+Needs Android 10 or newer. I test it on a Pixel 10a running Android 16, so that's where it looks its best.
+
+## What it shows
+
+Music gets the album art on the left and an equalizer on the right that moves with the actual sound (if you allow Music sync; otherwise it just bounces while something plays). Open the island for play/pause, skip, a seek bar and the output device, which you can tap to switch between your phone speaker and headphones. Tapping the album art opens the app that's playing.
+
+Notifications drop down out of the camera. If a few come in at once they stack instead of replacing each other. Tap one to open it.
+
+When you plug in, you get the battery level and roughly how long until it's full (Android's own estimate). Tap the island any other time and you'll see the battery with how long it should last.
+
+Alarms show up while they're ringing, with the buttons from the Clock app. Google Maps and Waze put your next turn in the pill. When Bluetooth headphones or a speaker connect you get a little banner, with their battery if the device reports it.
+
+If two things are going on at once, like music and navigation, the open island has a switcher so you can flip between them.
+
+Running timers and stopwatches are left out on purpose. Android 16 already puts those in its own chip on the left side of the status bar.
 
 ## Install
 
-1. Download the APK from the [latest release](https://github.com/aleksandarangelov06/DynamicBar/releases/latest) and open it on your phone. Android will ask you to allow installs from your browser or file manager.
-2. Open DynamicBar and turn on **Island overlay** and **Notifications and music**.
-   - If the DynamicBar switch in Accessibility is greyed out, use **Open App info** in the app and choose **Allow restricted settings**. Android does this for every app installed from an APK.
-3. Optional: follow the in-app steps under **Show in the island** so notifications don't appear twice (see below).
+1. Grab the APK from the [latest release](https://github.com/aleksandarangelov06/DynamicBar/releases/latest) and open it on your phone. Android will ask you to allow installs from your browser or file manager.
+2. Open DynamicBar, go to Setup and turn on **Island overlay** and **Notifications and music**.
+3. If Android says access was denied or the switch is greyed out, that's because the app didn't come from the Play Store. Open App info (there's a button for it in the app), tap the menu in the top corner, choose **Allow restricted settings**, then go back and turn it on again.
 
-Requires Android 10 or later.
+After that the app updates itself. It checks GitHub for new releases and installs them in the background, or you can check by hand under App updates.
+
+There's also a Quick Settings tile if you want to turn the island off for a bit without digging through the app.
 
 ## Gestures
 
-| Gesture | Does |
-|---|---|
-| Tap the camera or island | Opens the island |
-| Tap a notification | Opens it |
-| Swipe up | Closes the island or dismisses a notification |
-| Swipe down on the camera | Opens the notification shade |
-| Long-press | Opens DynamicBar settings |
+- Tap the camera or the island to open it
+- Swipe up to close it or dismiss a notification
+- Swipe down on the camera to pull down the notification shade
+- Long-press to jump to DynamicBar's settings
 
-## Customizing
+## Making it fit your phone
 
-In the app you can:
+Every camera is a little different, so under **Fit to your camera** you can nudge the island left, right, up and down and change its width and height. On my Pixel 10a, -2 on the horizontal position lines it up perfectly. **Shape** has the corner curves and how tall the open island gets. Both pages have a "Keep preview on" switch so the island stays on screen while you fiddle with the sliders.
 
-- turn each kind of event on or off
-- choose the animation style (Smooth, Bouncy or Snappy)
-- choose an accent color, or match it to the album art
-- adjust the curve of the pill and of the expanded island
-- move and resize the island to line it up with your camera
-- set how long notifications and charging stay up
+**Colors and style** has the island color (black blends into the camera, or pick your own), the accent color, Pixel-style or classic icons, and how bouncy the animations are.
 
-The island shows itself while you adjust, so you can see the result.
+If the pill bumps into your clock or status icons, bring the width down a bit. The app can't see where the status bar text is, so it can't dodge it by itself.
 
-## Avoiding double notifications
+## Notifications showing up twice
 
-Android shows its own pop-up for every notification. To keep notifications from appearing twice, DynamicBar can turn those pop-ups off while it's running. That needs a permission ordinary apps can't request, so the app offers two ways to grant it once:
+Android shows its own pop-up for every notification, so out of the box you'd see each one twice. DynamicBar can turn Android's pop-ups off while it's running, but that needs a permission apps can't just ask for. You grant it once, either way works:
 
-- **Shizuku** (no PC needed): install the free [Shizuku](https://play.google.com/store/apps/details?id=moe.shizuku.privileged.api) app, start it with Wireless debugging, then tap **Set up with Shizuku** in DynamicBar.
-- **USB**: with USB debugging on, run:
+- With [Shizuku](https://play.google.com/store/apps/details?id=moe.shizuku.privileged.api), no computer needed. Start Shizuku with Wireless debugging, then tap **Set up with Shizuku** in DynamicBar.
+- Over USB with adb:
   ```
   adb shell pm grant com.alek.dynamicbar android.permission.WRITE_SECURE_SETTINGS
   ```
 
-Until one of these is done, island notifications stay off. You can turn them on anyway, but you'll see each notification twice.
+Until then island notifications are off by default. You can turn them on anyway if you don't mind the doubles.
 
-DynamicBar turns Android's pop-ups back on when you turn it off in Accessibility settings. If you uninstall it while it's running, restore them with:
+Android's pop-ups come back when you turn DynamicBar off in Accessibility settings. If you uninstall it while it's still running, run this to get them back:
 
 ```
 adb shell settings put global heads_up_notifications_enabled 1
@@ -61,40 +65,36 @@ adb shell settings put global heads_up_notifications_enabled 1
 
 ## Privacy
 
-The Accessibility permission is used only to draw the island over the status bar and to respond to taps on it. DynamicBar doesn't read your screen. Notifications and music info stay on your phone, and the app has no internet access.
+The Accessibility permission is only used to draw over the status bar and catch taps on the island. It doesn't read what's on your screen.
 
-## Building from source
+Notification and music info never leaves your phone. The only thing the app connects to is GitHub, to check for updates.
 
-The app is written in Kotlin with Jetpack Compose. You need JDK 17 and the Android SDK (platform 35).
+Music sync uses the microphone permission because that's how Android hands out access to the audio visualizer. It reads the loudness of what your phone is playing. It doesn't record anything and doesn't use the mic.
+
+The Nearby devices permission is only for reading your headphones' battery level.
+
+## Building it yourself
+
+Kotlin and Jetpack Compose. You'll need JDK 17 and the Android SDK (platform 35).
 
 ```powershell
-.\gradlew assembleDebug        # debug APK in app/build/outputs/apk/debug
-.\install.ps1                  # build, install over USB and grant the pop-up permission
-.\release.ps1                  # signed release APK in dist/ (needs keystore.properties)
+.\install.ps1                  # build a release APK, install it over USB and open it
+.\install.ps1 -DebugBuild      # same thing with a debug build
+.\release.ps1                  # signed APK in dist/ (needs keystore.properties)
 ```
 
-The scripts expect the SDK path in `local.properties` and the JDK at `%USERPROFILE%\Android\jdk17` or in `JAVA_HOME`.
+The scripts look for the SDK in `local.properties` and the JDK in `JAVA_HOME` or `%USERPROFILE%\Android\jdk17`.
 
-### Project layout
+Most of the interesting code is in `app/src/main/java/com/alek/dynamicbar/`:
 
-```
-app/src/main/java/com/alek/dynamicbar/
-  island/IslandController.kt   What to show and when (priorities, timeouts)
-  island/IslandModels.kt       State types
-  island/IslandLayout.kt       Sizes, positions and corner curves for each state
-  island/IslandUi.kt           Compose UI and animations
-  island/IslandOverlay.kt      Overlay windows and camera cutout detection
-  service/                     Accessibility service, notification listener, media, pop-up control
-  settings/IslandSettings.kt   User settings
-  ui/                          Settings app
-```
+- `island/IslandController.kt` decides what the island shows and when
+- `island/IslandLayout.kt` has the sizes and positions for every state
+- `island/IslandUi.kt` is the Compose UI and animations
+- `island/IslandOverlay.kt` handles the overlay windows and finds the camera
+- `service/` has the accessibility service, notification listener, music, Bluetooth and battery code
+- `update/AppUpdater.kt` is the self-updater
 
-### Adding a new kind of event
-
-1. Add a type to `IslandContent` in `IslandModels.kt`.
-2. Give it a size and corner in `IslandLayout.kt`.
-3. Draw it in `IslandBody` in `IslandUi.kt`.
-4. Add a `show...()` function to `IslandController.kt` and call it wherever the event comes from.
+Google Sans is bundled under the SIL Open Font License (see `app/src/main/assets/licenses`).
 
 ---
 

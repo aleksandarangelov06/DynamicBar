@@ -28,6 +28,10 @@ class IslandNotificationListener : NotificationListenerService() {
         instance = this
         _connected.value = true
         media = MediaSource(this, ComponentName(this, IslandNotificationListener::class.java)).also { it.start() }
+        // Timers or navigation that were already running before the listener connected.
+        runCatching { activeNotifications }.getOrNull().orEmpty().forEach { sbn ->
+            LiveActivities.parse(this, sbn)?.let(IslandController::updateLive)
+        }
     }
 
     override fun onListenerDisconnected() {
@@ -39,6 +43,14 @@ class IslandNotificationListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification, rankingMap: RankingMap) {
+        // Timers, alarms and navigation stay in the island while they run, instead of as banners.
+        val live = if (sbn.packageName != packageName) LiveActivities.parse(this, sbn) else null
+        if (live != null) {
+            IslandController.updateLive(live)
+            return
+        }
+        IslandController.removeLive(sbn.key)
+
         val settings = SettingsStore.current
         if (!settings.showNotifications) return
         // Without pop-up control, notifications would show twice, so stay out of the way unless asked.

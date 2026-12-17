@@ -17,10 +17,13 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.NotificationManagerCompat
+import com.alek.dynamicbar.island.AppFonts
 import com.alek.dynamicbar.island.IslandController
 import com.alek.dynamicbar.service.IslandAccessibilityService
 import com.alek.dynamicbar.service.IslandNotificationListener
 import com.alek.dynamicbar.service.SystemPopups
+import com.alek.dynamicbar.update.AppUpdater
+import com.alek.dynamicbar.update.UpdateWorker
 
 class MainActivity : ComponentActivity() {
 
@@ -42,10 +45,16 @@ class MainActivity : ComponentActivity() {
             val scheme = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 dynamicDarkColorScheme(context)
             } else darkColorScheme()
-            MaterialTheme(colorScheme = scheme) {
+            MaterialTheme(colorScheme = scheme, typography = AppFonts.typography()) {
                 SettingsScreen(resumeTick = resumeTick.intValue)
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        AppUpdater.foreground = true
+        if (AppUpdater.autoEnabled(this)) UpdateWorker.checkSoon(this)
     }
 
     override fun onResume() {
@@ -57,6 +66,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         IslandController.setPreviewPinned(false)
+        AppUpdater.foreground = false
     }
 }
 
