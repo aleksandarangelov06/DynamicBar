@@ -13,13 +13,16 @@ import android.content.res.Configuration
 import android.media.MediaRouter2
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
+import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import com.alek.dynamicbar.island.BatteryInfo
 import com.alek.dynamicbar.island.IslandController
 import com.alek.dynamicbar.island.IslandOverlay
 import com.alek.dynamicbar.island.NotificationInfo
+import com.alek.dynamicbar.island.ReplyAction
 import com.alek.dynamicbar.island.SystemActions
 import com.alek.dynamicbar.settings.SettingsStore
 import com.alek.dynamicbar.ui.MainActivity
@@ -71,7 +74,9 @@ class IslandAccessibilityService : AccessibilityService(), SystemActions {
     /** A downloaded automatic update installs once the phone is locked, so the island restarts unseen. */
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == Intent.ACTION_SCREEN_OFF) AppUpdater.installDownloadedSoon(context)
+            if (intent.action != Intent.ACTION_SCREEN_OFF) return
+            IslandController.onScreenOff()
+            AppUpdater.installDownloadedSoon(context)
         }
     }
 
@@ -168,14 +173,23 @@ class IslandAccessibilityService : AccessibilityService(), SystemActions {
         send(intent)
     }
 
+    override fun sendReply(reply: ReplyAction, text: String): Boolean {
+        val results = Bundle()
+        reply.inputs.filter { it.allowFreeFormInput }.forEach { results.putCharSequence(it.resultKey, text) }
+        val filled = Intent()
+        RemoteInput.addResultsToIntent(reply.inputs.toTypedArray(), filled, results)
+        RemoteInput.setResultsSource(filled, RemoteInput.SOURCE_FREE_FORM_INPUT)
+        return send(reply.intent, filled)
+    }
+
     /** Sends a PendingIntent, allowed to open its app even though the island is in the background. */
-    private fun send(pi: PendingIntent): Boolean = runCatching {
+    private fun send(pi: PendingIntent, fillIn: Intent? = null): Boolean = runCatching {
         val options = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ActivityOptions.makeBasic()
                 .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
                 .toBundle()
         } else null
-        pi.send(this, 0, null, null, null, null, options)
+        pi.send(this, 0, fillIn, null, null, null, options)
     }.isSuccess
 
     /**

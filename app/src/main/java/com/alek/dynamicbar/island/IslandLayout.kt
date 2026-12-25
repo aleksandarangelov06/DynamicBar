@@ -56,6 +56,9 @@ object IslandLayout {
      */
     val HEADER_NUDGE = 6.dp
 
+    /** Room under a message for its buttons, or for the reply box. */
+    private val MESSAGE_ROW = 50.dp
+
     /** Range of the "Expanded height" setting, in dp. Shorter would cut off the music controls. */
     val EXPANDED_HEIGHT_RANGE = 0..60
 
@@ -110,8 +113,15 @@ object IslandLayout {
             is IslandContent.MusicCompact -> DpSize(compactWidth(g, s, MIN_SIDE_MUSIC), h)
             is IslandContent.LiveCompact -> DpSize(compactWidth(g, s, MIN_SIDE_LIVE), h)
             is IslandContent.DeviceBanner -> DpSize(expandedWidth(g, s), h + 40.dp + HEADER_NUDGE)
-            is IslandContent.LiveExpanded -> DpSize(expandedWidth(g, s), h + 124.dp + HEADER_NUDGE + expandedExtra(s))
-            is IslandContent.NotificationBanner -> DpSize(expandedWidth(g, s), h + 66.dp + HEADER_NUDGE)
+            is IslandContent.LiveExpanded -> DpSize(
+                expandedWidth(g, s),
+                h + 124.dp + HEADER_NUDGE + expandedExtra(s) + if (c.activity.progress != null) 18.dp else 0.dp,
+            )
+            is IslandContent.NotificationBanner -> DpSize(
+                expandedWidth(g, s),
+                h + 66.dp + HEADER_NUDGE + if (c.info.actions.isEmpty) 0.dp else MESSAGE_ROW,
+            )
+            is IslandContent.NotificationReply -> DpSize(expandedWidth(g, s), h + 66.dp + HEADER_NUDGE + MESSAGE_ROW)
             is IslandContent.StatusExpanded -> DpSize(expandedWidth(g, s), h + 74.dp + HEADER_NUDGE + expandedExtra(s))
             is IslandContent.MusicExpanded -> DpSize(expandedWidth(g, s), h + 170.dp + HEADER_NUDGE + expandedExtra(s))
         }
@@ -126,6 +136,7 @@ object IslandLayout {
         is IslandContent.DeviceBanner,
         is IslandContent.LiveExpanded,
         is IslandContent.NotificationBanner,
+        is IslandContent.NotificationReply,
         is IslandContent.StatusExpanded,
         is IslandContent.MusicExpanded -> s.expandedCorner.coerceIn(0, 60).dp
     }

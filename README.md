@@ -8,13 +8,17 @@ Needs Android 10 or newer. I test it on a Pixel 10a running Android 16, so that'
 
 ## What it shows
 
-Music gets the album art on the left and an equalizer on the right that moves with the actual sound (if you allow Music sync; otherwise it just bounces while something plays). Open the island for play/pause, skip, a seek bar and the output device, which you can tap to switch between your phone speaker and headphones. Tapping the album art opens the app that's playing.
+Music gets the album art on the left and an equalizer on the right that moves with the actual sound (if you allow Music sync; otherwise it just bounces while something plays). Open the island for play/pause, skip, a seek bar, a button for Android's volume slider, and an output button to switch between your phone speaker and headphones. Tapping the album art opens the app that's playing.
 
-Notifications drop down out of the camera. If a few come in at once they stack instead of replacing each other. Tap one to open it.
+Notifications drop down out of the camera. If a few come in at once they stack instead of replacing each other. Tap one to open it. Messages also get Reply, Like and Mark as read buttons when the app offers them, and you can type your reply right in the island. The buttons stay hidden while the phone is locked.
 
 When you plug in, you get the battery level and roughly how long until it's full (Android's own estimate). Tap the island any other time and you'll see the battery with how long it should last.
 
-Alarms show up while they're ringing, with the buttons from the Clock app. Google Maps and Waze put your next turn in the pill. When Bluetooth headphones or a speaker connect you get a little banner, with their battery if the device reports it.
+Incoming calls open the island with Answer and Decline, then shrink to a call timer you can tap to hang up. Swipe up while it's ringing to get it out of the way. It works with any app that uses Android's call notifications.
+
+Orders and rides from apps like Uber, Lyft and DoorDash sit in the pill with the arrival time when the app gives one, and a progress bar if the app has one.
+
+Alarms show up while they're ringing, with the buttons from the Clock app. Google Maps and Waze put your next turn in the pill. When Bluetooth headphones or a speaker connect you get a little banner, with their battery if the device reports it. Popular ones like AirPods, Galaxy Buds, JBL speakers and cars get an icon that looks like them.
 
 If two things are going on at once, like music and navigation, the open island has a switcher so you can flip between them.
 
@@ -35,6 +39,7 @@ There's also a Quick Settings tile if you want to turn the island off for a bit 
 - Tap the camera or the island to open it
 - Swipe up to close it or dismiss a notification
 - Swipe down on the camera to pull down the notification shade
+- Swipe the song sideways to skip it: left for next, right for previous. This works on the small music pill too
 - Long-press to jump to DynamicBar's settings
 
 ## Making it fit your phone

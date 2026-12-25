@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
@@ -22,7 +23,7 @@ import com.alek.dynamicbar.island.MediaInfo
  * Follows the active media session (Spotify, YouTube Music, etc.) and pushes its state into the island.
  * Needs notification access, which is why the notification listener owns it.
  */
-class MediaSource(context: Context, private val listener: ComponentName) : MediaActions {
+class MediaSource(private val context: Context, private val listener: ComponentName) : MediaActions {
 
     private val manager = context.getSystemService(MediaSessionManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
@@ -149,4 +150,15 @@ class MediaSource(context: Context, private val listener: ComponentName) : Media
     override fun previous() { controller?.transportControls?.skipToPrevious() }
 
     override fun seekTo(positionMs: Long) { controller?.transportControls?.seekTo(positionMs) }
+
+    override fun showVolume() {
+        val c = controller
+        if (c?.playbackInfo?.playbackType == MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE) {
+            // Casting: the TV or speaker has its own volume.
+            c.adjustVolume(AudioManager.ADJUST_SAME, AudioManager.FLAG_SHOW_UI)
+        } else {
+            context.getSystemService(AudioManager::class.java)
+                .adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_SAME, AudioManager.FLAG_SHOW_UI)
+        }
+    }
 }

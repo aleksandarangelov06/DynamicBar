@@ -1,7 +1,12 @@
 package com.alek.dynamicbar.island
 
+import android.app.PendingIntent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.alek.dynamicbar.settings.IslandSettings
 import com.alek.dynamicbar.settings.SettingsStore
+import android.os.SystemClock
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
@@ -18,14 +23,16 @@ import kotlinx.coroutines.launch
  * and it decides what the island shows. Everything runs on the main thread.
  *
  * Priority, highest first:
- *  1. A ringing alarm or finished timer (opens by itself, with its buttons)
- *  2. Expanded (the user tapped the island). With several activities running, swiping
+ *  1. A ringing alarm, finished timer or incoming call (opens by itself, with its buttons).
+ *     Swiping up on a call shrinks it to the pill.
+ *  2. A reply being typed. Notifications arriving meanwhile wait until it's done.
+ *  3. Expanded (the user tapped the island). With several activities running, swiping
  *     sideways switches between them.
- *  3. A short-lived event: notification banner, charging, or a Bluetooth device connecting
- *  4. Settings preview (while adjusting size and position)
- *  5. Ongoing activities: navigation, timers and stopwatches, then music. The first one fills
+ *  4. A short-lived event: notification banner, charging, or a Bluetooth device connecting
+ *  5. Settings preview (while adjusting size and position)
+ *  6. Ongoing activities: calls, navigation, deliveries, timers and stopwatches, then music. The first one fills
  *     the pill; the rest are reached by expanding it.
- *  6. Hidden
+ *  7. Hidden
  *
  * To add a new kind of event later: add an [IslandContent] type, a [Transient] for it,
  * a show function here, and its layout in IslandUi.kt.
@@ -46,6 +53,8 @@ object IslandController {
         /** Live activities by notification key, in the order they started. */
         val live: Map<String, LiveActivity> = emptyMap(),
         val transient: Transient? = null,
+        /** The message being replied to, while the reply box is open. */
+        val replyingTo: NotificationInfo? = null,
         val expanded: Boolean = false,
         /** Which ongoing activity to expand ([Ongoing.id]); null means the main one. */
         val expandedId: String? = null,
@@ -55,6 +64,8 @@ object IslandController {
          */
         val selectedId: String? = null,
         val previewPinned: Boolean = false,
+        /** An incoming call the user swiped away, so it rings on the pill instead of open. */
+        val shrunkCall: String? = null,
     )
 
     private val scope = MainScope()
@@ -71,7 +82,8 @@ object IslandController {
             .stateIn(scope, SharingStarted.Eagerly, IslandContent.Hidden)
 
     private val KIND_ORDER = listOf(
-        LiveActivity.Kind.Alarm, LiveActivity.Kind.Navigation, LiveActivity.Kind.Timer, LiveActivity.Kind.Stopwatch,
+        LiveActivity.Kind.Alarm, LiveActivity.Kind.Call, LiveActivity.Kind.Navigation, LiveActivity.Kind.Delivery,
+        LiveActivity.Kind.Timer, LiveActivity.Kind.Stopwatch,
     )
 
     private fun derive(i: Inputs, s: IslandSettings): IslandContent {
@@ -82,13 +94,18 @@ object IslandController {
             .filter {
                 when (it.kind) {
                     LiveActivity.Kind.Navigation -> s.showNavigation
+                    LiveActivity.Kind.Call -> s.showCalls
+                    LiveActivity.Kind.Delivery -> s.showDeliveries
                     else -> s.showTimers
                 }
             }
             .sortedBy { KIND_ORDER.indexOf(it.kind) }
 
-        // A ringing alarm needs its Snooze and Stop buttons right away.
-        live.firstOrNull { it.kind == LiveActivity.Kind.Alarm }?.let { return IslandContent.LiveExpanded(it) }
+        // A ringing alarm or call needs its buttons right away.
+        live.firstOrNull { it.kind == LiveActivity.Kind.Alarm || it.ringing && it.key != i.shrunkCall }
+            ?.let { return IslandContent.LiveExpanded(it) }
+
+        i.replyingTo?.let { return IslandContent.NotificationReply(it) }
 
         val ongoing = buildList<Ongoing> {
             live.forEach { add(Ongoing.Live(it)) }
@@ -143,7 +160,17 @@ object IslandController {
         inputs.update { it.copy(expanded = false) }
         val waiting = (inputs.value.transient as? Transient.Notifications)?.stack.orEmpty()
         val stack = (listOf(info) + waiting.filter { it.key != info.key }).take(MAX_STACK)
-        showTransient(Transient.Notifications(stack), SettingsStore.current.notificationSeconds * 1000L)
+        showStack(stack)
+    }
+
+    private fun showStack(stack: List<NotificationInfo>) {
+        if (inputs.value.replyingTo != null) {
+            // Out of sight behind the reply box, so its time only starts once that closes.
+            transientJob?.cancel()
+            inputs.update { it.copy(transient = Transient.Notifications(stack)) }
+        } else {
+            showTransient(Transient.Notifications(stack), SettingsStore.current.notificationSeconds * 1000L)
+        }
     }
 
     fun onNotificationRemoved(key: String) {
@@ -155,6 +182,85 @@ object IslandController {
     }
 
     private const val MAX_STACK = 10
+
+    // ---- Message buttons ----
+
+    /** What's typed in the reply box. Kept here so a ringing alarm taking over doesn't lose it. */
+    var replyDraft by mutableStateOf("")
+    var replyFailed by mutableStateOf(false)
+        private set
+
+    fun like(info: NotificationInfo) = pressMessageButton(info, info.actions.like)
+
+    fun markRead(info: NotificationInfo) = pressMessageButton(info, info.actions.markRead)
+
+    private fun pressMessageButton(info: NotificationInfo, intent: PendingIntent?) {
+        systemActions?.runAction(intent ?: return)
+        systemActions?.hapticTick()
+        markHandled(info.key)
+        val rest = waitingWithout(info.key)
+        if (rest.isEmpty()) dismissTransient() else showStack(rest)
+    }
+
+    fun startReply(info: NotificationInfo) {
+        if (info.actions.reply == null) return
+        val rest = waitingWithout(info.key)
+        transientJob?.cancel()
+        replyDraft = ""
+        replyFailed = false
+        inputs.update {
+            it.copy(
+                replyingTo = info,
+                expanded = false,
+                transient = if (rest.isEmpty()) null else Transient.Notifications(rest),
+            )
+        }
+        systemActions?.hapticTick()
+    }
+
+    fun sendReply() {
+        val info = inputs.value.replyingTo ?: return
+        val reply = info.actions.reply ?: return
+        val text = replyDraft.trim()
+        if (text.isEmpty()) return
+        if (systemActions?.sendReply(reply, text) != true) {
+            replyFailed = true // keep the box open, so what was typed isn't lost
+            return
+        }
+        systemActions?.hapticTick()
+        markHandled(info.key)
+        closeReply()
+    }
+
+    fun closeReply() {
+        if (inputs.value.replyingTo == null) return
+        inputs.update { it.copy(replyingTo = null) }
+        replyDraft = ""
+        replyFailed = false
+        // Whatever came in while typing gets its turn now.
+        (inputs.value.transient as? Transient.Notifications)?.let { showStack(it.stack) }
+    }
+
+    /** Nobody should be able to answer messages from a banner left over on the lock screen. */
+    fun onScreenOff() {
+        closeReply()
+        if (inputs.value.transient is Transient.Notifications) dismissTransient()
+    }
+
+    private fun waitingWithout(key: String): List<NotificationInfo> =
+        (inputs.value.transient as? Transient.Notifications)?.stack.orEmpty().filter { it.key != key }
+
+    private var handledKey: String? = null
+    private var handledAt = 0L
+
+    private fun markHandled(key: String) {
+        handledKey = key
+        handledAt = SystemClock.elapsedRealtime()
+    }
+
+    /** Apps repost a message's notification right after a button on it is used; that isn't a new message. */
+    fun wasJustHandled(key: String): Boolean =
+        key == handledKey && SystemClock.elapsedRealtime() - handledAt < 2_000
 
     // ---- Live activities ----
 
@@ -168,6 +274,7 @@ object IslandController {
                 expanded = it.expanded && it.expandedId != key,
                 expandedId = it.expandedId.takeIf { id -> id != key },
                 selectedId = it.selectedId.takeIf { id -> id != key },
+                shrunkCall = it.shrunkCall.takeIf { id -> id != key },
             )
         }
     }
@@ -292,8 +399,12 @@ object IslandController {
                 dismissTransient()
                 systemActions?.openNotification(c.info)
             }
-            is IslandContent.LiveExpanded -> if (c.activity.kind != LiveActivity.Kind.Alarm) collapse()
+            is IslandContent.LiveExpanded -> when {
+                c.activity.ringing -> openLive(c.activity)
+                c.activity.kind != LiveActivity.Kind.Alarm -> collapse()
+            }
             is IslandContent.MusicExpanded, is IslandContent.StatusExpanded -> collapse()
+            is IslandContent.NotificationReply -> Unit
             else -> expand()
         }
     }
@@ -307,8 +418,23 @@ object IslandController {
         expand(id)
     }
 
-    /** A sideways swipe on the expanded island: [step] 1 for the next activity, -1 for the previous. */
-    fun switchActivity(step: Int) {
+    /**
+     * A sideways swipe on the island: [step] 1 for the next one, -1 for the previous. Switches
+     * activities when several are open to switch between; otherwise it skips songs.
+     */
+    fun onSwipeSideways(step: Int) {
+        val c = content.value
+        if (c is IslandContent.MusicCompact || c is IslandContent.MusicExpanded && c.switcher.size < 2) skipSong(step)
+        else switchActivity(step)
+    }
+
+    /** [step] 1 for the next song, -1 for the previous. */
+    fun skipSong(step: Int) {
+        if (step > 0) next() else previous()
+        systemActions?.hapticTick()
+    }
+
+    private fun switchActivity(step: Int) {
         val (currentId, list) = when (val c = content.value) {
             is IslandContent.MusicExpanded -> "music" to c.switcher
             is IslandContent.LiveExpanded -> c.activity.key to c.switcher
@@ -321,6 +447,7 @@ object IslandController {
     }
 
     fun onLongPress() {
+        if (content.value is IslandContent.NotificationReply) return
         collapse()
         systemActions?.hapticTick()
         systemActions?.openSettingsApp()
@@ -337,7 +464,11 @@ object IslandController {
     fun onSwipeUp() {
         when (val c = content.value) {
             is IslandContent.NotificationBanner, is IslandContent.DeviceBanner -> dismissTransient()
-            is IslandContent.LiveExpanded -> if (c.activity.kind != LiveActivity.Kind.Alarm) collapse()
+            is IslandContent.NotificationReply -> closeReply()
+            is IslandContent.LiveExpanded -> if (c.activity.kind != LiveActivity.Kind.Alarm) {
+                if (c.activity.ringing) inputs.update { it.copy(shrunkCall = c.activity.key) }
+                collapse()
+            }
             is IslandContent.MusicExpanded, is IslandContent.StatusExpanded -> collapse()
             else -> Unit
         }
@@ -353,6 +484,7 @@ object IslandController {
     fun next() { mediaActions?.next() }
     fun previous() { mediaActions?.previous() }
     fun seekTo(ms: Long) { mediaActions?.seekTo(ms) }
+    fun showVolume() { mediaActions?.showVolume() }
 
     /** Opens the app that's playing (Spotify, YouTube...) and closes the island. */
     fun openPlayer(media: MediaInfo) {

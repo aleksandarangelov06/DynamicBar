@@ -106,6 +106,7 @@ import com.alek.dynamicbar.settings.IslandSettings
 import com.alek.dynamicbar.settings.SettingsStore
 import com.alek.dynamicbar.settings.islandArgb
 import com.alek.dynamicbar.update.AppUpdater
+import com.alek.dynamicbar.update.PatchNotes
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -259,6 +260,12 @@ fun SettingsScreen(resumeTick: Int) {
                                 ) { v -> set { it.copy(keepMusicWhilePlaying = v) } }
                                 SwitchTile("Alarms", "Alarms and finished timers while they ring", settings.showTimers) { v ->
                                     set { it.copy(showTimers = v) }
+                                }
+                                SwitchTile("Calls", "Answer or decline, then a timer while you talk", settings.showCalls) { v ->
+                                    set { it.copy(showCalls = v) }
+                                }
+                                SwitchTile("Deliveries and rides", "How far away your order or driver is", settings.showDeliveries) { v ->
+                                    set { it.copy(showDeliveries = v) }
                                 }
                                 SwitchTile("Navigation", "The next turn from Google Maps or Waze", settings.showNavigation) { v ->
                                     set { it.copy(showNavigation = v) }
@@ -433,7 +440,7 @@ fun SettingsScreen(resumeTick: Int) {
             title = "Island overlay",
             body = "DynamicBar uses the Accessibility API only to draw the island over your status bar " +
                 "and to respond when you tap or swipe on it.\n\n" +
-                "It does not read what's on your screen, see what you type, or collect or share any data.\n\n" +
+                "It does not read what's on your screen, see what you type in other apps, or collect or share any data.\n\n" +
                 "On the next screen, open DynamicBar and turn it on.",
             onAgree = {
                 disclosure = null
@@ -444,8 +451,9 @@ fun SettingsScreen(resumeTick: Int) {
         Disclosure.Notifications -> DisclosureDialog(
             title = "Notifications and music",
             body = "DynamicBar reads incoming notifications to show them in the island, and reads what's " +
-                "playing so you can control music from it.\n\n" +
-                "Nothing leaves your phone.",
+                "playing so you can control music from it. It can also press the buttons on a message or call for you, " +
+                "such as Reply, Mark as read and Answer, only when you tap them.\n\n" +
+                "DynamicBar never sends your notifications anywhere. Replies go through the app they came from.",
             onAgree = {
                 disclosure = null
                 Permissions.openNotificationAccessSettings(context)
@@ -574,6 +582,20 @@ private fun UpdatesPage() {
             if (auto && !canNotify && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 ActionTile(null, "Allow update notifications", "So you hear about new versions") {
                     notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        }
+        Column {
+            GroupTitle("What's new")
+            Group {
+                PatchNotes.all.forEach { version ->
+                    Tile {
+                        Column(Modifier.weight(1f)) {
+                            TileTitle("Version ${version.name}")
+                            Spacer(Modifier.height(4.dp))
+                            version.changes.forEach { TileSummary(it) }
+                        }
+                    }
                 }
             }
         }

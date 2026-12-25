@@ -1,5 +1,6 @@
 package com.alek.dynamicbar.service
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.ComponentName
@@ -8,6 +9,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.graphics.drawable.toBitmap
 import com.alek.dynamicbar.island.IslandController
+import com.alek.dynamicbar.island.MessageActions
 import com.alek.dynamicbar.island.NotificationInfo
 import com.alek.dynamicbar.settings.SettingsStore
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -74,6 +76,9 @@ class IslandNotificationListener : NotificationListenerService() {
                 icon = iconFor(sbn),
                 contentIntent = n.contentIntent,
                 autoCancel = n.flags and Notification.FLAG_AUTO_CANCEL != 0,
+                // The island shows over the lock screen, where anyone could press the buttons.
+                actions = if (getSystemService(KeyguardManager::class.java).isDeviceLocked) MessageActions()
+                else MessageButtons.of(n),
             )
         )
     }
@@ -87,6 +92,7 @@ class IslandNotificationListener : NotificationListenerService() {
         val n = sbn.notification
         if (sbn.packageName == packageName) return false
         if (sbn.isOngoing) return false
+        if (IslandController.wasJustHandled(sbn.key) || MessageButtons.lastIsMine(n)) return false
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return false
         if (n.extras.containsKey(Notification.EXTRA_MEDIA_SESSION)) return false
         if (n.category in IGNORED_CATEGORIES) return false

@@ -52,6 +52,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
@@ -66,16 +69,20 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -88,8 +95,12 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
@@ -106,6 +117,7 @@ import com.alek.dynamicbar.service.AudioRoutes
 import com.alek.dynamicbar.service.LiveActivities
 import com.alek.dynamicbar.settings.SettingsStore
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Date
 import java.util.Locale
 
@@ -238,7 +250,7 @@ private fun Modifier.islandGestures(): Modifier = this
         )
     }
     .pointerInput(Unit) {
-        // Sideways swipes switch activities while expanded. The seek bar handles its own drags first.
+        // Sideways swipes switch activities or skip songs. The seek bar and song row handle their own drags first.
         var total = 0f
         detectHorizontalDragGestures(
             onDragStart = { total = 0f },
@@ -248,8 +260,8 @@ private fun Modifier.islandGestures(): Modifier = this
             },
             onDragEnd = {
                 val threshold = 40.dp.toPx()
-                if (total < -threshold) IslandController.switchActivity(1)
-                else if (total > threshold) IslandController.switchActivity(-1)
+                if (total < -threshold) IslandController.onSwipeSideways(1)
+                else if (total > threshold) IslandController.onSwipeSideways(-1)
             },
         )
     }
@@ -270,6 +282,7 @@ private fun IslandBody(c: IslandContent, accent: Color) {
         is IslandContent.LiveExpanded -> LiveExpanded(c.activity, c.switcher)
         is IslandContent.DeviceBanner -> DeviceBanner(c.device)
         is IslandContent.NotificationBanner -> NotificationBanner(c.info, c.stack)
+        is IslandContent.NotificationReply -> NotificationReply(c.info)
         is IslandContent.StatusExpanded -> StatusExpanded(c.battery)
         is IslandContent.MusicExpanded -> MusicExpanded(c.media, accent, c.switcher)
     }
@@ -459,13 +472,14 @@ private fun MusicCompact(m: MediaInfo, accent: Color) {
 
 @Composable
 private fun MusicExpanded(m: MediaInfo, accent: Color, switcher: List<Ongoing>) {
+    val output = musicOutput(m)
     Column(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = IslandLayout.HEADER_NUDGE)) {
         Band(
-            left = { OutputChip(m) },
+            left = { IslandText(output.name, color = TextSecondary, size = 12.sp) },
             right = { ActivitySwitcher(switcher, currentId = "music") },
         )
         ExtraHeightSpacer()
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp).swipeToSkip()) {
             // Tapping the cover opens the app that's playing.
             AlbumArt(
                 m.art, 54.dp, 12.dp,
@@ -488,28 +502,67 @@ private fun MusicExpanded(m: MediaInfo, accent: Color, switcher: List<Ongoing>) 
         Spacer(Modifier.height(12.dp))
         SeekBar(m)
         Spacer(Modifier.height(4.dp))
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(26.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val pixel = isPixel()
-            ControlButton(styled(R.drawable.ic_prev, R.drawable.ic_prev_pixel), "Previous", 30.dp) {
-                IslandController.previous()
+        Box(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(26.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val pixel = isPixel()
+                ControlButton(styled(R.drawable.ic_prev, R.drawable.ic_prev_pixel), "Previous", 30.dp) {
+                    IslandController.previous()
+                }
+                ControlButton(
+                    if (m.isPlaying) styled(R.drawable.ic_pause, R.drawable.ic_pause_pixel)
+                    else styled(R.drawable.ic_play, R.drawable.ic_play_pixel),
+                    if (m.isPlaying) "Pause" else "Play",
+                    if (pixel) 26.dp else 38.dp,
+                    // Pixel's media player puts play and pause in an accent-colored rounded square.
+                    container = if (pixel) accent else null,
+                ) { IslandController.playPause() }
+                ControlButton(styled(R.drawable.ic_next, R.drawable.ic_next_pixel), "Next", 30.dp) {
+                    IslandController.next()
+                }
             }
-            ControlButton(
-                if (m.isPlaying) styled(R.drawable.ic_pause, R.drawable.ic_pause_pixel)
-                else styled(R.drawable.ic_play, R.drawable.ic_play_pixel),
-                if (m.isPlaying) "Pause" else "Play",
-                if (pixel) 26.dp else 38.dp,
-                // Pixel's media player puts play and pause in an accent-colored rounded square.
-                container = if (pixel) accent else null,
-            ) { IslandController.playPause() }
-            ControlButton(styled(R.drawable.ic_next, R.drawable.ic_next_pixel), "Next", 30.dp) {
-                IslandController.next()
+            // Where the sound plays on the left, how loud on the right.
+            Box(Modifier.align(Alignment.CenterStart)) {
+                ControlButton(DeviceIcons.of(output.name, output.kind), "Output: ${output.name}", 22.dp) { IslandController.switchOutput(m) }
+            }
+            Box(Modifier.align(Alignment.CenterEnd)) {
+                ControlButton(R.drawable.ic_volume, "Volume", 22.dp) { IslandController.showVolume() }
             }
         }
     }
+}
+
+/** Swiping the song sideways skips it: left for next, right for previous. It follows the finger, then springs back. */
+@Composable
+private fun Modifier.swipeToSkip(): Modifier {
+    val scope = rememberCoroutineScope()
+    val shift = remember { Animatable(0f) }
+    return this
+        .pointerInput(Unit) {
+            var total = 0f
+            fun settle() = scope.launch { shift.animateTo(0f, spring(dampingRatio = 0.6f, stiffness = 500f)) }
+            detectHorizontalDragGestures(
+                onDragStart = { total = 0f },
+                onHorizontalDrag = { change, dx ->
+                    change.consume()
+                    total += dx
+                    // Moves less than the finger, so it feels held in place.
+                    val target = total * 0.4f
+                    scope.launch { shift.snapTo(target) }
+                },
+                onDragEnd = {
+                    val threshold = 40.dp.toPx()
+                    if (total < -threshold) IslandController.skipSong(1)
+                    else if (total > threshold) IslandController.skipSong(-1)
+                    settle()
+                },
+                onDragCancel = { settle() },
+            )
+        }
+        .graphicsLayer { translationX = shift.value }
 }
 
 @Composable
@@ -712,34 +765,11 @@ private fun ControlButton(
 
 // ---------------------------------------------------------------- Output device
 
-/** Where the music is playing. Tapping it opens Android's picker to move it somewhere else. */
+/** Where the music is playing. */
 @Composable
-private fun OutputChip(m: MediaInfo) {
+private fun musicOutput(m: MediaInfo): AudioOutput {
     val local by AudioRoutes.output.collectAsState()
-    val output = if (m.isRemote) AudioOutput("Casting", OutputKind.Cast) else local
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(TextPrimary.copy(alpha = 0.12f))
-            .pointerInput(m.packageName) { detectTapGestures(onTap = { IslandController.switchOutput(m) }) }
-            .padding(horizontal = 9.dp, vertical = 4.dp),
-    ) {
-        Icon(
-            painterResource(outputIcon(output.kind)), contentDescription = null,
-            tint = TextPrimary, modifier = Modifier.size(13.dp),
-        )
-        Spacer(Modifier.width(5.dp))
-        IslandText(output.name, size = 12.sp, weight = FontWeight.Medium)
-    }
-}
-
-private fun outputIcon(kind: OutputKind): Int = when (kind) {
-    OutputKind.Phone -> R.drawable.ic_phone
-    OutputKind.Headphones -> R.drawable.ic_headphones
-    OutputKind.Bluetooth -> R.drawable.ic_headphones
-    OutputKind.Speaker -> R.drawable.ic_speaker
-    OutputKind.Cast -> R.drawable.ic_cast
+    return if (m.isRemote) AudioOutput("Casting", OutputKind.Cast) else local
 }
 
 // ---------------------------------------------------------------- Bluetooth
@@ -772,7 +802,7 @@ private fun DeviceBanner(d: ConnectedDevice) {
         )
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
             Icon(
-                painterResource(outputIcon(d.kind)), contentDescription = null,
+                painterResource(DeviceIcons.of(d.name, d.kind)), contentDescription = null,
                 tint = TextPrimary, modifier = Modifier.size(22.dp),
             )
             Spacer(Modifier.width(10.dp))
@@ -787,20 +817,27 @@ private val TimerOrange = Color(0xFFFF9F0A)
 private val NavBlue = Color(0xFF0A84FF)
 private val BluetoothBlue = Color(0xFF0A84FF)
 
-private fun liveColor(kind: LiveActivity.Kind): Color =
-    if (kind == LiveActivity.Kind.Navigation) NavBlue else TimerOrange
+private fun liveColor(kind: LiveActivity.Kind): Color = when (kind) {
+    LiveActivity.Kind.Navigation, LiveActivity.Kind.Delivery -> NavBlue
+    LiveActivity.Kind.Call -> ChargeGreen
+    else -> TimerOrange
+}
 
 private fun liveIcon(kind: LiveActivity.Kind): Int = when (kind) {
     LiveActivity.Kind.Timer, LiveActivity.Kind.Stopwatch -> R.drawable.ic_timer
     LiveActivity.Kind.Alarm -> R.drawable.ic_alarm
     LiveActivity.Kind.Navigation -> R.drawable.ic_navigation
+    LiveActivity.Kind.Call -> R.drawable.ic_call
+    LiveActivity.Kind.Delivery -> R.drawable.ic_delivery
 }
 
-private fun liveLabel(kind: LiveActivity.Kind): String = when (kind) {
+private fun liveLabel(a: LiveActivity): String = when (a.kind) {
     LiveActivity.Kind.Timer -> "Timer"
     LiveActivity.Kind.Stopwatch -> "Stopwatch"
     LiveActivity.Kind.Alarm -> "Alarm"
     LiveActivity.Kind.Navigation -> "Directions"
+    LiveActivity.Kind.Call -> if (a.ringing) "Incoming call" else "Call"
+    LiveActivity.Kind.Delivery -> "On the way"
 }
 
 /** The app's own picture (Maps' turn arrow), or our icon in the activity's color. */
@@ -808,7 +845,9 @@ private fun liveLabel(kind: LiveActivity.Kind): String = when (kind) {
 private fun LiveIcon(a: LiveActivity, size: Dp) {
     val image = remember(a.icon) { a.icon?.asImageBitmap() }
     if (image != null) {
-        Image(image, contentDescription = null, modifier = Modifier.size(size))
+        // Caller photos are square; round them like the phone app does.
+        val shape = if (a.kind == LiveActivity.Kind.Call) Modifier.clip(CircleShape) else Modifier
+        Image(image, contentDescription = null, modifier = Modifier.size(size).then(shape))
     } else {
         Icon(painterResource(liveIcon(a.kind)), contentDescription = null, tint = liveColor(a.kind), modifier = Modifier.size(size))
     }
@@ -847,6 +886,12 @@ private fun LiveCompact(a: LiveActivity) {
     val color = liveColor(a.kind)
     val shown = when (a.kind) {
         LiveActivity.Kind.Navigation -> LiveActivities.distanceIn(a) ?: a.title
+        LiveActivity.Kind.Delivery -> LiveActivities.arrivalIn(a) ?: a.title
+        LiveActivity.Kind.Call -> when {
+            a.ringing -> "Ringing"
+            a.chronoBase != null -> liveTime(a).orEmpty()
+            else -> a.title
+        }
         else -> liveTime(a) ?: a.title
     }
     Band(
@@ -884,16 +929,20 @@ private fun FitText(text: String, color: Color, maxSize: TextUnit, minSize: Text
 @Composable
 private fun LiveExpanded(a: LiveActivity, switcher: List<Ongoing>) {
     val color = liveColor(a.kind)
-    val time = if (a.kind != LiveActivity.Kind.Navigation) liveTime(a) else null
+    val counts = a.kind != LiveActivity.Kind.Navigation && a.kind != LiveActivity.Kind.Delivery &&
+        a.kind != LiveActivity.Kind.Call
+    val time = if (counts) liveTime(a) else null
+    // For a call the name is the big line, and the time goes under it.
+    val callTime = if (a.kind == LiveActivity.Kind.Call && a.chronoBase != null) liveTime(a) else null
     // The big line, then whatever else the app wrote that isn't already shown.
     val primary = time ?: a.title.ifBlank { a.text }
-    val details = listOf(a.title, a.text, a.subText)
+    val details = listOf(callTime.orEmpty(), a.title, a.text, a.subText)
         .filter { it.isNotBlank() && it != primary && (time == null || !it.contains(time)) }
         .distinct()
 
     Column(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = IslandLayout.HEADER_NUDGE)) {
         Band(
-            left = { IslandText(liveLabel(a.kind), color = TextSecondary, size = 12.sp) },
+            left = { IslandText(liveLabel(a), color = TextSecondary, size = 12.sp) },
             right = {
                 if (switcher.isNotEmpty()) ActivitySwitcher(switcher, currentId = a.key)
                 else Icon(painterResource(liveIcon(a.kind)), null, tint = color, modifier = Modifier.size(16.dp))
@@ -920,20 +969,35 @@ private fun LiveExpanded(a: LiveActivity, switcher: List<Ongoing>) {
                 details.take(2).forEach { IslandText(it, color = TextSecondary) }
             }
         }
+        a.progress?.let { progress ->
+            val shown by animateFloatAsState(progress, tween(600), label = "deliveryProgress")
+            Spacer(Modifier.height(10.dp))
+            Canvas(Modifier.fillMaxWidth().height(5.dp)) {
+                val r = CornerRadius(size.height / 2)
+                drawRoundRect(TextPrimary.copy(alpha = 0.18f), cornerRadius = r)
+                drawRoundRect(color, size = Size(size.width * shown, size.height), cornerRadius = r)
+            }
+        }
         if (a.actions.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 a.actions.forEach { action ->
+                    val tint = when (action.tone) {
+                        LiveAction.Tone.Accept -> ChargeGreen
+                        LiveAction.Tone.End -> LowRed
+                        // Mute and Speaker shouldn't look like the green Answer button.
+                        LiveAction.Tone.Normal -> if (a.kind == LiveActivity.Kind.Call) TextPrimary else color
+                    }
                     Box(
                         Modifier
                             .weight(1f)
                             .height(34.dp)
                             .clip(CircleShape)
-                            .background(color.copy(alpha = 0.22f))
+                            .background(tint.copy(alpha = 0.22f))
                             .pointerInput(action) { detectTapGestures(onTap = { IslandController.runAction(action) }) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        IslandText(action.title, color = color, weight = FontWeight.SemiBold)
+                        IslandText(action.title, color = tint, weight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -1030,16 +1094,118 @@ private fun NotificationBanner(n: NotificationInfo, stack: List<NotificationInfo
                 else StackBadge(stack)
             },
         )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-        ) {
-            NotificationIcon(n.icon)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                IslandText(n.title, size = 15.sp, weight = FontWeight.SemiBold)
-                if (n.text.isNotBlank()) IslandText(n.text, color = TextSecondary, maxLines = 2)
+        MessageRow(n)
+        val actions = n.actions
+        if (!actions.isEmpty) {
+            Spacer(Modifier.weight(1f))
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val button = Modifier.weight(1f)
+                if (actions.reply != null) MessageButton("Reply", button) { IslandController.startReply(n) }
+                if (actions.like != null) MessageButton("Like", button) { IslandController.like(n) }
+                if (actions.markRead != null) MessageButton("Mark as read", button) { IslandController.markRead(n) }
             }
+        }
+    }
+}
+
+/** Who it's from and what it says. */
+@Composable
+private fun MessageRow(n: NotificationInfo) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+    ) {
+        NotificationIcon(n.icon)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            IslandText(n.title, size = 15.sp, weight = FontWeight.SemiBold)
+            if (n.text.isNotBlank()) IslandText(n.text, color = TextSecondary, maxLines = 2)
+        }
+    }
+}
+
+@Composable
+private fun MessageButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val click by rememberUpdatedState(onClick)
+    Box(
+        modifier
+            .height(36.dp)
+            .clip(CircleShape)
+            .background(TextPrimary.copy(alpha = 0.14f))
+            .pointerInput(Unit) { detectTapGestures(onTap = { click() }) }
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) { IslandText(label, weight = FontWeight.Medium) }
+}
+
+/** The message with a box to type an answer in. Opens the keyboard by itself. */
+@Composable
+private fun NotificationReply(n: NotificationInfo) {
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    // The island's window only becomes focusable for this, and the keyboard needs that first.
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(windowFocused) {
+        if (windowFocused) {
+            focus.requestFocus()
+            keyboard?.show()
+        }
+    }
+    val draft = IslandController.replyDraft
+    Column(Modifier.fillMaxSize().padding(start = 18.dp, end = 18.dp, top = IslandLayout.HEADER_NUDGE)) {
+        Band(
+            left = { IslandText(n.appName, color = TextSecondary, size = 12.sp) },
+            right = {
+                Box(
+                    Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .pointerInput(Unit) { detectTapGestures(onTap = { IslandController.closeReply() }) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_close), contentDescription = "Cancel reply",
+                        tint = TextSecondary, modifier = Modifier.size(16.dp),
+                    )
+                }
+            },
+        )
+        MessageRow(n)
+        Spacer(Modifier.weight(1f))
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BasicTextField(
+                value = draft,
+                onValueChange = { IslandController.replyDraft = it },
+                modifier = Modifier.weight(1f).focusRequester(focus),
+                singleLine = true,
+                textStyle = TextStyle(color = TextPrimary, fontSize = 14.sp, fontFamily = AppFonts.sans),
+                cursorBrush = SolidColor(TextPrimary),
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Send,
+                ),
+                keyboardActions = KeyboardActions(onSend = { IslandController.sendReply() }),
+                decorationBox = { field ->
+                    Box(
+                        Modifier
+                            .height(36.dp)
+                            .clip(CircleShape)
+                            .background(TextPrimary.copy(alpha = 0.14f))
+                            .padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (draft.isEmpty()) IslandText("Reply", color = TextSecondary, size = 14.sp)
+                        field()
+                    }
+                },
+            )
+            MessageButton(if (IslandController.replyFailed) "Try again" else "Send") { IslandController.sendReply() }
         }
     }
 }

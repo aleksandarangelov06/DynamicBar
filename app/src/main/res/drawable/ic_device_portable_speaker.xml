@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Portable speaker -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M4.6,7H5.2V17H4.6C2.6,17 1.2,14.8 1.2,12S2.6,7 4.6,7z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M19.4,7H18.8V17H19.4C21.4,17 22.8,14.8 22.8,12S21.4,7 19.4,7z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M6.8,6.4H17.2V17.6H6.8zM10.6,10.4h2.8a1.6,1.6 0 0,1 1.6,1.6v0a1.6,1.6 0 0,1 -1.6,1.6h-2.8a1.6,1.6 0 0,1 -1.6,-1.6v-0a1.6,1.6 0 0,1 1.6,-1.6z" />
+</vector>

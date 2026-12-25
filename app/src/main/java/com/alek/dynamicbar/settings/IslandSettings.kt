@@ -55,6 +55,8 @@ data class IslandSettings(
     val showNotifications: Boolean = true,
     val showTimers: Boolean = true,
     val showNavigation: Boolean = true,
+    val showCalls: Boolean = true,
+    val showDeliveries: Boolean = true,
     val showDevices: Boolean = true,
     /** Turn off Android's own notification pop-ups so notifications only show in the island. */
     val hideSystemPopups: Boolean = true,
@@ -138,6 +140,8 @@ object SettingsStore {
             showCharging = p.getBoolean("showCharging", d.showCharging),
             showTimers = p.getBoolean("showTimers", d.showTimers),
             showNavigation = p.getBoolean("showNavigation", d.showNavigation),
+            showCalls = p.getBoolean("showCalls", d.showCalls),
+            showDeliveries = p.getBoolean("showDeliveries", d.showDeliveries),
             showDevices = p.getBoolean("showDevices", d.showDevices),
             islandColor = enumOr(p.getString("islandColor", null), d.islandColor),
             customHue = p.getInt("customHue", d.customHue),
@@ -170,6 +174,8 @@ object SettingsStore {
             .putBoolean("showCharging", s.showCharging)
             .putBoolean("showTimers", s.showTimers)
             .putBoolean("showNavigation", s.showNavigation)
+            .putBoolean("showCalls", s.showCalls)
+            .putBoolean("showDeliveries", s.showDeliveries)
             .putBoolean("showDevices", s.showDevices)
             .putString("islandColor", s.islandColor.name)
             .putInt("customHue", s.customHue)

@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -66,8 +67,11 @@ class IslandOverlay(private val context: Context) {
     private var suppressed = false
 
     private val drawParams = baseParams(
-        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-    ).apply { title = "DynamicBar" }
+        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+    ).apply {
+        title = "DynamicBar"
+        softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+    }
 
     private val touchParams = baseParams(
         WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
@@ -103,7 +107,14 @@ class IslandOverlay(private val context: Context) {
                 IslandHost(geometry = g)
             }
         }
-        val draw = FrameLayout(context).apply {
+        val draw = object : FrameLayout(context) {
+            // Only gets keys while a reply is being typed.
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                if (event.keyCode != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event)
+                if (event.action == KeyEvent.ACTION_UP) IslandController.closeReply()
+                return true
+            }
+        }.apply {
             addView(compose, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             setViewTreeLifecycleOwner(owner)
             setViewTreeSavedStateRegistryOwner(owner)
@@ -191,10 +202,20 @@ class IslandOverlay(private val context: Context) {
             }
             touchParams.flags = if (hide) touchParams.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
             else touchParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-            if (hide) IslandController.collapse()
+            if (hide) {
+                IslandController.collapse()
+                IslandController.closeReply()
+            }
         }
 
-        if (layoutDrawWindow()) update(draw, drawParams)
+        // The keyboard only types into a focusable window. The rest of the time the app below keeps focus.
+        val typing = !hide && IslandController.content.value is IslandContent.NotificationReply
+        val flags = if (typing) drawParams.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+        else drawParams.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        val focusChanged = flags != drawParams.flags
+        drawParams.flags = flags
+
+        if (layoutDrawWindow() || focusChanged) update(draw, drawParams)
         if (layoutTouchWindow()) update(touch, touchParams)
     }
 

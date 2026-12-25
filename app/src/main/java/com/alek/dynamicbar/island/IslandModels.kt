@@ -3,6 +3,7 @@ package com.alek.dynamicbar.island
 import android.app.PendingIntent
 import android.graphics.Bitmap
 import android.os.SystemClock
+import androidx.core.app.RemoteInput
 
 data class BatteryInfo(
     val level: Int = 100,
@@ -46,11 +47,25 @@ data class NotificationInfo(
     val icon: Bitmap?,
     val contentIntent: PendingIntent?,
     val autoCancel: Boolean,
+    val actions: MessageActions = MessageActions(),
 )
+
+/** What the app lets us do with a message straight from its notification. Null when it doesn't offer it. */
+data class MessageActions(
+    val reply: ReplyAction? = null,
+    val like: PendingIntent? = null,
+    val markRead: PendingIntent? = null,
+) {
+    val isEmpty: Boolean get() = reply == null && like == null && markRead == null
+}
+
+/** Sending [intent] with the typed text filled into [inputs] makes the app send the reply. */
+data class ReplyAction(val intent: PendingIntent, val inputs: List<RemoteInput>)
 
 /**
  * Something that keeps going in another app and is mirrored in the island, read from that
- * app's ongoing notification: a timer, a stopwatch, a ringing alarm, or turn-by-turn directions.
+ * app's ongoing notification: a timer, a stopwatch, a ringing alarm, a call, a delivery or ride on
+ * its way, or turn-by-turn directions.
  */
 data class LiveActivity(
     val key: String,
@@ -67,12 +82,21 @@ data class LiveActivity(
     val countDown: Boolean,
     val actions: List<LiveAction>,
     val contentIntent: PendingIntent?,
+    /** An incoming call that hasn't been answered yet. */
+    val ringing: Boolean = false,
+    /** How far along a delivery or ride is, 0 to 1, when the app says. */
+    val progress: Float? = null,
+    /** A few characters that sum it up, such as "5 min", when the app gives them. */
+    val shortText: String? = null,
 ) {
-    enum class Kind { Timer, Stopwatch, Alarm, Navigation }
+    enum class Kind { Timer, Stopwatch, Alarm, Call, Navigation, Delivery }
 }
 
 /** A button from the app's notification, such as Pause, Snooze or Stop. */
-data class LiveAction(val title: String, val intent: PendingIntent)
+data class LiveAction(val title: String, val intent: PendingIntent, val tone: Tone = Tone.Normal) {
+    /** Accept is green (Answer), End is red (Decline, Hang up). */
+    enum class Tone { Normal, Accept, End }
+}
 
 enum class OutputKind { Phone, Headphones, Bluetooth, Speaker, Cast }
 
@@ -103,6 +127,8 @@ sealed interface IslandContent {
     data class DeviceBanner(val device: ConnectedDevice) : IslandContent
     /** The newest notification, with [stack] older ones still waiting behind it (newest first). */
     data class NotificationBanner(val info: NotificationInfo, val stack: List<NotificationInfo> = emptyList()) : IslandContent
+    /** Typing a reply to [info]. Stays until it's sent or cancelled. */
+    data class NotificationReply(val info: NotificationInfo) : IslandContent
     /**
      * [switcher] lists every ongoing activity, this one included, when there's more than one,
      * so the user can swipe between them. Empty otherwise.
@@ -119,6 +145,8 @@ interface MediaActions {
     fun next()
     fun previous()
     fun seekTo(positionMs: Long)
+    /** Opens Android's own volume slider for whatever is playing. */
+    fun showVolume()
 }
 
 interface SystemActions {
@@ -129,6 +157,8 @@ interface SystemActions {
     fun openApp(packageName: String, intent: PendingIntent?)
     /** Presses a notification's button (Pause, Snooze...). */
     fun runAction(intent: PendingIntent)
+    /** Sends [text] through a notification's reply button. False if the app no longer accepts it. */
+    fun sendReply(reply: ReplyAction, text: String): Boolean
     /** Opens Android's output switcher for the app playing music, to move it to other speakers. */
     fun openOutputSwitcher(packageName: String)
     fun hapticTick()
